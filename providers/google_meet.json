@@ -1,0 +1,171 @@
+{
+  "id": "google_meet",
+  "name": "Google Meet",
+  "version": "2.0.0",
+  "custom": false,
+  "new_meeting_url": "https://meet.google.com/new",
+  "room_url_regex": "https://meet\\.google\\.com/[a-z]{3}-[a-z]{4}-[a-z]{3}",
+  "login_url_markers": ["accounts.google.com"],
+  "supports_cloud_recording": true,
+  "supports_whitelist": true,
+  "selectors": {
+    "dismiss_ready_popup": [
+      "button[aria-label*='Kapat']",
+      "button[aria-label*='Close']"
+    ],
+    "mic_button": [
+      "button[aria-label*='Mikrofonu kapat']",
+      "button[aria-label*='Turn off microphone']"
+    ],
+    "cam_button": [
+      "button[aria-label*='Kamerayı kapat']",
+      "button[aria-label*='Turn off camera']"
+    ],
+    "join_now_button": [
+      "button:has-text('Hemen katıl')",
+      "button:has-text('Join now')",
+      "button:has-text('Katılma isteği gönder')",
+      "button:has-text('Ask to join')"
+    ],
+    "participant_count": [
+      "button[aria-label*='Kullanıcılar'] span",
+      "button[aria-label*='People'] span",
+      "div.uGOf1d"
+    ],
+    "people_panel_button": [
+      "button[aria-label*='Kullanıcılar']",
+      "button[aria-label*='People']",
+      "button[aria-label*='Herkesi göster']",
+      "button[aria-label*='Show everyone']"
+    ],
+    "close_side_panel": [
+      "aside button[aria-label*='Kapat']",
+      "aside button[aria-label*='Close']",
+      "button[aria-label='Kapat']",
+      "button[aria-label='Close']"
+    ],
+    "admit_all_button": [
+      "button:has-text('Tümünü kabul et')",
+      "button:has-text('Admit all')"
+    ],
+    "admit_single_button": [
+      "button:has-text('Kabul et')",
+      "button:has-text('Admit')"
+    ],
+    "deny_single_button": [
+      "button:has-text('Reddet')",
+      "button:has-text('Deny')"
+    ],
+    "waiting_entry_row": [
+      "div[role='listitem']:has(button:has-text('Kabul et'))",
+      "div[role='listitem']:has(button:has-text('Admit'))"
+    ],
+    "chat_panel_button": [
+      "button[aria-label*='Herkesle sohbet et']",
+      "button[aria-label*='Chat with everyone']"
+    ],
+    "chat_input": [
+      "textarea[aria-label*='mesaj gönder']",
+      "textarea[aria-label*='Send a message']",
+      "textarea[name='chatTextInput']"
+    ],
+    "chat_messages": [
+      "div[data-message-text]",
+      "div.GDhqjd div.oIy2qc"
+    ],
+    "more_options_button": [
+      "button[aria-label*='Diğer seçenekler']",
+      "button[aria-label*='More options']"
+    ],
+    "change_layout_item": [
+      "[role='menuitem']:has-text('Görünümü ayarla')",
+      "li:has-text('Görünümü ayarla')",
+      "[role='menuitem']:has-text('Adjust view')",
+      "li:has-text('Düzeni değiştir')",
+      "li:has-text('Change layout')"
+    ],
+    "tiled_layout_option": [
+      "label:has-text('Karo (eski)')",
+      "[role='radio']:has-text('Karo (eski)')",
+      "label:has-text('Tiled (legacy)')",
+      "label:has-text('Döşemeli')",
+      "label:has-text('Tiled')"
+    ],
+    "spotlight_layout_option": [
+      "label:has-text('Odak')",
+      "[role='radio']:has-text('Odak')",
+      "label:has-text('Spotlight')"
+    ],
+    "sidebar_layout_option": [
+      "label:has-text('Kenar çubuğu')",
+      "[role='radio']:has-text('Kenar çubuğu')",
+      "label:has-text('Sidebar')"
+    ],
+    "auto_layout_option": [
+      "label:has-text('Otomatik (dinamik)')",
+      "[role='radio']:has-text('Otomatik (dinamik)')",
+      "label:has-text('Auto (dynamic)')"
+    ],
+    "hide_non_video_tiles_toggle": [
+      "button[role='switch'][aria-label*='Videosu olmayan karoları gizle' i]",
+      "button[role='switch'][aria-label*='Hide tiles without video' i]",
+      "[role='dialog'] button[role='switch']"
+    ],
+    "meeting_tools_button": [
+      "button[aria-label*='Toplantı araçları']",
+      "button[aria-label*='Meeting tools']",
+      "button[aria-label*='Etkinlikler']",
+      "button[aria-label*='Activities']"
+    ],
+    "record_menu_item": [
+      "div[role='button']:has-text('Kaydet')",
+      "button:has-text('Kaydet')",
+      "div[role='button']:has-text('Recording')",
+      "button:has-text('Record')"
+    ],
+    "start_recording_button": [
+      "button:has-text('Kaydı başlat')",
+      "button:has-text('Start recording')"
+    ],
+    "confirm_start_recording": [
+      "div[role='dialog'] button:has-text('Başlat')",
+      "div[role='dialog'] button:has-text('Start')"
+    ],
+    "active_recording_badge": [
+      "button[aria-label*='Kayıt']",
+      "button[aria-label*='Recording']",
+      "div[aria-label*='Kayıt']"
+    ],
+    "stop_recording_button": [
+      "button:has-text('Kaydı durdur')",
+      "button:has-text('Stop recording')"
+    ],
+    "confirm_stop_recording": [
+      "div[role='dialog'] button:has-text('Kaydı durdur')",
+      "div[role='dialog'] button:has-text('Stop recording')"
+    ],
+    "leave_call_button": [
+      "button[aria-label*='Görüşmeden ayrıl']",
+      "button[aria-label*='Leave call']"
+    ],
+    "end_for_everyone_button": [
+      "button:has-text('Görüşmeyi herkes için sonlandır')",
+      "button:has-text('End the call for everyone')"
+    ],
+    "ended_verification_texts": [
+      "Toplantıyı herkes için sonlandırdınız",
+      "Toplantıdan ayrıldınız",
+      "Görüşmeden ayrıldınız",
+      "Ana ekrana dön",
+      "You ended the meeting for everyone",
+      "You left the meeting",
+      "Return to home screen"
+    ],
+    "time_limit_warning_texts": [
+      "dakika içinde sona erecek",
+      "yakında sona erecek",
+      "will end in",
+      "will end soon"
+    ]
+  }
+}

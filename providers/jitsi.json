@@ -1,0 +1,55 @@
+{
+  "id": "jitsi_meet",
+  "name": "Jitsi Meet",
+  "version": "2.0.0",
+  "custom": false,
+  "new_meeting_url": "https://meet.jit.si/QuorumDesk-{random}",
+  "room_url_regex": "https://meet\\.jit\\.si/[A-Za-z0-9_-]+",
+  "login_url_markers": [],
+  "supports_cloud_recording": false,
+  "supports_whitelist": false,
+  "selectors": {
+    "dismiss_ready_popup": [],
+    "mic_button": [
+      "div[aria-label*='Mute microphone']",
+      "div[aria-label*='Mikrofonu kapat']"
+    ],
+    "cam_button": [
+      "div[aria-label*='Stop camera']",
+      "div[aria-label*='Kamerayı kapat']"
+    ],
+    "join_now_button": [
+      "div[data-testid='prejoin.joinMeeting']",
+      "button:has-text('Join meeting')",
+      "button:has-text('Toplantıya katıl')"
+    ],
+    "participant_count": [
+      "span.participants-count",
+      "div[aria-label*='Participants'] span"
+    ],
+    "chat_panel_button": [
+      "div[aria-label*='Open chat']",
+      "div[aria-label*='Sohbeti aç']"
+    ],
+    "chat_input": [
+      "textarea#chat-input-messagebox"
+    ],
+    "chat_messages": [
+      "div.usermessage"
+    ],
+    "tiled_layout_option": [
+      "div[aria-label*='Toggle tile view']",
+      "div[aria-label*='Döşeme görünümü']"
+    ],
+    "leave_call_button": [
+      "div[aria-label*='Leave the call']",
+      "div[aria-label*='Görüşmeden ayrıl']"
+    ],
+    "end_for_everyone_button": [],
+    "ended_verification_texts": [
+      "You have left the meeting",
+      "Toplantıdan ayrıldınız"
+    ],
+    "time_limit_warning_texts": []
+  }
+}

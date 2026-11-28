@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "providers": [
+    {
+      "id": "google_meet",
+      "file": "google_meet.json",
+      "version": "2.0.0"
+    },
+    {
+      "id": "jitsi_meet",
+      "file": "jitsi.json",
+      "version": "2.0.0"
+    }
+  ]
+}
