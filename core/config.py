@@ -1,7 +1,9 @@
 import copy
 import json
+import os
+import shutil
 import threading
-from typing import Any, Dict
+from typing import Any, Dict, Tuple, Type
 
 from core.paths import GITHUB_REPO, get_default_recordings_dir, get_settings_path
 
@@ -14,8 +16,8 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "remote_providers_url": f"https://raw.githubusercontent.com/{GITHUB_REPO}/main/providers/manifest.json",
     "auto_sync_providers": True,
     "check_updates_on_start": True,
-    "meeting_layout_mode": "tiled",        # "auto" | "tiled" (Karo eski) | "spotlight" (Odak) | "sidebar" (Kenar çubuğu)
-    "hide_tiles_without_video": False,     # Videosu olmayan karoları gizle
+    "meeting_layout_mode": "tiled",        # "auto" | "tiled" | "spotlight" | "sidebar"
+    "hide_tiles_without_video": False,
 
     # Başlangıç & Toplantı Hazırlığı
     "run_on_windows_startup": False,
@@ -78,48 +80,108 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "whitelist_unknown_action": "wait",  # "wait" | "deny" | "notify_telegram"
 }
 
+_NUMERIC_BOUNDS: Dict[str, Tuple[Type, float, float]] = {
+    "auto_start_countdown_sec": (int, 0, 3600),
+    "auto_renew_limit_min": (int, 5, 1440),
+    "auto_renew_lead_min": (int, 1, 60),
+    "empty_room_grace_sec": (int, 15, 3600),
+    "webrtc_idle_sec": (int, 30, 7200),
+    "webrtc_prompt_grace_sec": (int, 15, 600),
+    "max_session_hours": (float, 0.25, 24.0),
+}
+
+
+def _sanitize_config(raw: Dict[str, Any]) -> Dict[str, Any]:
+    """Eksik, yanlış tipli veya tehlikeli sınır dışı ayar değerlerini güvenli aralığa çeker."""
+    data = copy.deepcopy(DEFAULT_CONFIG)
+    data.update(raw)
+
+    for key, default_val in DEFAULT_CONFIG.items():
+        val = data.get(key, default_val)
+
+        if key in _NUMERIC_BOUNDS:
+            typ, lo, hi = _NUMERIC_BOUNDS[key]
+            if isinstance(val, bool):
+                data[key] = default_val
+            else:
+                try:
+                    num = typ(val)
+                    data[key] = typ(max(lo, min(hi, num)))
+                except (TypeError, ValueError):
+                    data[key] = default_val
+        elif isinstance(default_val, bool):
+            if not isinstance(val, bool):
+                data[key] = default_val
+        elif isinstance(default_val, list):
+            if isinstance(val, list):
+                data[key] = [str(item).strip() for item in val if str(item).strip()]
+            else:
+                data[key] = list(default_val)
+        elif isinstance(default_val, str):
+            if not isinstance(val, str):
+                data[key] = default_val
+
+    if data["auto_renew_lead_min"] >= data["auto_renew_limit_min"]:
+        data["auto_renew_lead_min"] = max(1, data["auto_renew_limit_min"] - 1)
+
+    if not data["recorder_output_dir"].strip():
+        data["recorder_output_dir"] = str(get_default_recordings_dir())
+
+    data["shutdown_keyword"] = data["shutdown_keyword"].strip()
+    return data
+
 
 class ConfigManager:
     def __init__(self) -> None:
         self._lock = threading.RLock()
         self._path = get_settings_path()
-        self._data: Dict[str, Any] = copy.deepcopy(DEFAULT_CONFIG)
+        self._data: Dict[str, Any] = {}
         self.load()
 
     def load(self) -> Dict[str, Any]:
         with self._lock:
-            self._data = copy.deepcopy(DEFAULT_CONFIG)
+            loaded: Dict[str, Any] = {}
             if self._path.exists():
                 try:
                     with self._path.open("r", encoding="utf-8") as f:
-                        loaded = json.load(f)
-                    if isinstance(loaded, dict):
-                        self._data.update(loaded)
+                        parsed = json.load(f)
+                    if isinstance(parsed, dict):
+                        loaded = parsed
                 except Exception:
-                    pass
+                    try:
+                        shutil.copy2(self._path, self._path.with_suffix(".json.corrupt"))
+                    except Exception:
+                        pass
+            self._data = _sanitize_config(loaded)
             return copy.deepcopy(self._data)
 
     def save(self) -> None:
         with self._lock:
             self._path.parent.mkdir(parents=True, exist_ok=True)
             tmp_path = self._path.with_suffix(".tmp")
-            with tmp_path.open("w", encoding="utf-8") as f:
-                json.dump(self._data, f, ensure_ascii=False, indent=2)
-            tmp_path.replace(self._path)
+            try:
+                with tmp_path.open("w", encoding="utf-8") as f:
+                    json.dump(self._data, f, ensure_ascii=False, indent=2)
+                    f.flush()
+                    os.fsync(f.fileno())
+                tmp_path.replace(self._path)
+            except Exception:
+                tmp_path.unlink(missing_ok=True)
+                raise
 
     def get(self, key: str, default: Any = None) -> Any:
         with self._lock:
-            return self._data.get(key, default)
+            val = self._data.get(key, default)
+            return copy.deepcopy(val) if isinstance(val, (dict, list)) else val
 
     def set(self, key: str, value: Any, autosave: bool = True) -> None:
-        with self._lock:
-            self._data[key] = value
-            if autosave:
-                self.save()
+        self.update({key: value}, autosave=autosave)
 
     def update(self, values: Dict[str, Any], autosave: bool = True) -> None:
         with self._lock:
-            self._data.update(values)
+            merged = dict(self._data)
+            merged.update(values)
+            self._data = _sanitize_config(merged)
             if autosave:
                 self.save()
 
