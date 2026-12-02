@@ -1,4 +1,8 @@
-# QuorumDesk
+<p align="center">
+  <img src="assets/quorumdesk.png" alt="QuorumDesk Logo" width="128" />
+</p>
+
+<h1 align="center">QuorumDesk</h1>
 
 <p align="center">
   <strong>Autonomous Meeting, Recording &amp; Remote-Control Manager for Windows</strong>
@@ -13,21 +17,48 @@
 
 **QuorumDesk** is an autonomous, open-source Windows desktop application built with **PySide6 (Fluent Design)** and **Playwright**. It manages the full lifecycle of online meetings—room creation, link distribution, waiting-room admission with participant whitelisting, layout configuration, cloud & local recording, session auto-renewal, WebRTC idle detection, and safe PC shutdown—without requiring recompilation when platform selectors or languages change.
 
+> **Note:** QuorumDesk is the completely rebuilt, modernized, and actively maintained successor to [`sabanefebenzil/meet_otomasyon`](https://github.com/sabanefebenzil/meet_otomasyon).
+
+---
+
+## Screenshots
+
+| Dashboard | Meeting & Recording |
+| :---: | :---: |
+| ![Dashboard](assets/screenshots/dashboard.png) | ![Meeting](assets/screenshots/meeting.png) |
+
+| Messaging & Integrations | Whitelist |
+| :---: | :---: |
+| ![Messaging](assets/screenshots/messaging.png) | ![Whitelist](assets/screenshots/whitelist.png) |
+
+<p align="center">
+  <strong>Settings</strong><br />
+  <img src="assets/screenshots/settings.png" alt="Settings" width="720" />
+</p>
+
 ---
 
 ## Key Features
 
 - **Modular Platform Engine (`providers/`):** Uses JSON-based selector definitions (`google_meet.json`, `jitsi.json`) with optional GitHub auto-sync (`providers/manifest.json`), while preserving user-customized files (`"custom": true`).
-- **Telegram Bot Remote Control & Alerts:** Start/stop meetings, fetch the active link, request live screenshots (`/ss`) and logs (`/log`), toggle mic/camera, control cloud recording, manage the whitelist on the fly, and schedule or cancel PC shutdown—all from Telegram. Error screenshots are sent automatically when enabled.
-- **Optional WhatsApp Web Integration:** Optionally broadcasts the meeting link to a WhatsApp Web group and monitors it for your shutdown keyword. *(Disabled by default; all links and controls are available via Telegram.)*
-- **Smart Waiting Room & Whitelist:** Automatically admits everyone or filters guests against a Turkish-diacritic-tolerant whitelist (`wait`, `deny`, or `notify_telegram` for unlisted users).
+- **Full Telegram Bot Remote Control & Alerts:**
+  - Start/stop meetings, fetch the active link, request live screenshots (`/ss`) and logs (`/log`), toggle mic/camera, control cloud recording, send in-meeting chat messages (`/sohbet`), manage the whitelist on the fly (`/whitelist_ac`, `/whitelist_kapat` apply immediately during active sessions), and schedule or cancel PC shutdown—all from Telegram.
+  - Supports group `@BotName` command normalization, isolated per-message error handling, instant `/kapat` acknowledgement, and automatic error screenshots.
+  - Uses Playwright screenshot capture with an automatic Chromium **CDP (`Page.captureScreenshot`) fallback** and rotates old screenshots automatically.
+- **Optional WhatsApp Web Integration:** Optionally broadcasts the meeting link to a WhatsApp Web group and monitors it for your shutdown keyword. Cancels sending safely if the target group cannot be verified, preventing messages from going to the wrong chat. *(Disabled by default; all links and controls are available via Telegram.)*
+- **Smart Waiting Room & Whitelist:**
+  - Supports the updated Google Meet **People** side panel and automatically closes the panel once pending requests are handled.
+  - Uses **two-step stable coordinate verification** before clicking *Admit* / *Deny* to prevent misclicks during list shifts or toast animations.
+  - Filters guests with Turkish `İ/I/ı` case-folding tolerance (`wait`, `deny`, or `notify_telegram` for unlisted users) and preserves portal-synced whitelist entries across live reloads.
 - **Cloud & Local Recorder Bot:**
-  - **Cloud Recording:** Starts platform cloud recording immediately or when the first participant joins, and cleanly stops & confirms it before closing the call.
+  - **Cloud Recording:** Safely opens the bottom toolbar menu (explicitly avoiding video tiles and the red *Leave call* button), starts platform cloud recording immediately or when the first participant joins, and cleanly stops & confirms it before closing the call.
   - **Local Recorder Bot:** Joins via an isolated secondary browser profile (or falls back to the host tab) to capture tab audio + video via `MediaRecorder` and transcode to `.mp4` using FFmpeg (`imageio-ffmpeg`).
-- **Auto-Renewal for Time-Limited Calls:** Creates a new meeting room and broadcasts the updated link before 40/60-minute session limits expire.
+- **Auto-Renewal for Time-Limited Calls:** Creates a new meeting room and broadcasts the updated link before 40/60-minute session limits expire, and alerts Telegram/Portal if a new room cannot be opened.
 - **Triple Shutdown Control & OS Shutdown Guard:**
-  - Monitors participant count (with configurable empty-room grace period), shutdown keywords (Telegram / Meet chat / optional WhatsApp), and WebRTC media/audio activity (`RTCPeerConnection` hook + chat check-in).
-  - Enforces a configurable max session fuse (`0 = off`) and intercepts Windows shutdown (`WM_QUERYENDSESSION`) to finish recordings and end the call cleanly.
+  - **False-Empty-Room Protection:** Reads the top-right participant badge and hidden toolbar `textContent`, excludes lobby/waiting users from active stage tile counts, cross-checks live inbound WebRTC traffic, and wakes the toolbar for a final confirmation before ending an empty room.
+  - Monitors shutdown keywords (Telegram / Meet chat / optional WhatsApp) and WebRTC media/audio activity (`RTCPeerConnection` hook + chat check-in).
+  - Enforces a configurable max session fuse (`0 = off`) and intercepts Windows shutdown (`WM_QUERYENDSESSION`) to finish recordings and end the call cleanly before the OS powers off.
+- **Rotating File Logging:** Automatically writes timestamped diagnostics to `%LOCALAPPDATA%\QuorumDesk\logs\quorumdesk.log` (2 MB × 3 rotating backups), accessible directly from Telegram via `/log`.
 - **Self-Hosted Static Link Portal (VPS):** Optional REST API integration (`/api/health`, `/api/meeting/update`, `/api/whitelist`) to publish active meeting links and sync whitelists.
 - **Extensible Localization (`locales/`):** Ships with Turkish (`tr`) and English (`en`); drop in additional `.json` files to add new languages.
 
@@ -67,14 +98,14 @@ python main.pyw
 
 ## Building the Windows Installer
 
-QuorumDesk uses **PyInstaller** and **Inno Setup 6** (automated via [`.github/workflows/release.yml`](.github/workflows/release.yml)):
+QuorumDesk uses **PyInstaller** and **Inno Setup 6 / 7** (automated via [`.github/workflows/release.yml`](.github/workflows/release.yml)):
 
 ```powershell
 pip install pyinstaller
 pyinstaller --clean --noconfirm build.spec
 ```
 
-Then compile [`installer/QuorumDesk.iss`](installer/QuorumDesk.iss) with Inno Setup 6 to generate `release_output/QuorumDesk-Setup-2.1.0.exe`.
+Then compile [`installer/QuorumDesk.iss`](installer/QuorumDesk.iss) with Inno Setup to generate `release_output/QuorumDesk-Setup-2.1.0.exe`.
 
 ---
 
@@ -82,10 +113,11 @@ Then compile [`installer/QuorumDesk.iss`](installer/QuorumDesk.iss) with Inno Se
 
 ```text
 QuorumDesk/
-├── main.pyw                  # Application entry point & single-instance lock
+├── main.pyw                  # Application entry point, logging setup & single-instance lock
 ├── build.spec                # Primary PyInstaller spec (used in CI releases)
 ├── QuorumDesk.spec           # Local PyInstaller spec
 ├── requirements.txt          # Python dependencies
+├── assets/                   # Application icons, logo & README screenshots
 ├── core/                     # Config, i18n, paths, provider manager, Win32 & shutdown guard
 ├── engine/                   # Playwright automation, WebRTC monitor, whitelist, local recorder
 ├── integrations/             # Telegram Bot API & self-hosted VPS portal clients
