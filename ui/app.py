@@ -1,5 +1,7 @@
+import os
 import threading
-from typing import Any, Dict, List, Optional
+import time
+from typing import Any, Dict, List, Optional, Tuple
 
 from PySide6.QtCore import Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QCloseEvent, QDesktopServices, QIcon
@@ -15,10 +17,22 @@ from qfluentwidgets import (
 
 from core.config import ConfigManager
 from core.i18n import I18nManager
-from core.paths import APP_NAME, APP_VERSION, get_data_dir, get_install_dir
+from core.paths import APP_NAME, APP_VERSION, get_data_dir, get_icon_path
 from core.providers import ProviderManager
+from core.shutdown_guard import (
+    WM_ENDSESSION,
+    WM_QUERYENDSESSION,
+    extract_win32_message_info,
+    handle_windows_shutdown,
+    install_console_shutdown_handler,
+    notify_windows_endsession,
+)
 from core.system import check_github_update, open_folder, set_windows_startup
-from engine.automation import AutomationEngine, open_account_setup_browser
+from engine.automation import (
+    AutomationEngine,
+    TelegramRemoteController,
+    open_account_setup_browser,
+)
 from integrations.portal_client import PortalClient
 from integrations.telegram_bot import TelegramBotClient
 from ui.fluent_cards import apply_fluent_theme
@@ -36,16 +50,15 @@ from ui.pages import (
 class QuorumDeskWindow(FluentWindow):
     """Windows 11 Mica & WinUI 3 NavigationView tabanlı ana QuorumDesk penceresi."""
 
-    # Dil değişiminde yeni pencere örneğini canlı tutmak için referans
     _active_instance: Optional["QuorumDeskWindow"] = None
 
-    # Thread-safe arka plan -> UI sinyalleri
     logSignal = Signal(str)
     stateSignal = Signal(dict)
     infoBarSignal = Signal(str, str, str)   # (kind, title, content)
     whitelistPulledSignal = Signal(list)
     updateFoundSignal = Signal(str, str)    # (version, url)
     setupFinishedSignal = Signal()
+    configChangedSignal = Signal()
 
     def __init__(self, autostart_arg: bool = False) -> None:
         self.cfg = ConfigManager()
@@ -53,15 +66,15 @@ class QuorumDeskWindow(FluentWindow):
         self.providers = ProviderManager()
         self._autostart_arg = autostart_arg
         self._restarting = False
+        self._closing = False
+        self._close_deadline = 0.0
         self._setup_browser_open = False
 
-        # Tema ve Windows sistem Accent Color'ını pencere çizilmeden önce uygula
         apply_fluent_theme(self.cfg.get("theme", "system"))
 
         super().__init__()
         QuorumDeskWindow._active_instance = self
 
-        # Canlı otomasyon durumu
         self._state: Dict[str, Any] = {
             "status": "status_idle",
             "platform": self._current_provider_name(),
@@ -79,12 +92,18 @@ class QuorumDeskWindow(FluentWindow):
         self._countdown_timer.setInterval(1000)
         self._countdown_timer.timeout.connect(self._on_countdown_tick)
 
-        # Otomasyon motoru
         self.engine = AutomationEngine(
             config=self.cfg,
             providers=self.providers,
             on_log=self._on_engine_log,
             on_state=self._on_engine_state,
+            can_start_cb=self._can_start_engine,
+        )
+        self.tg_remote = TelegramRemoteController(
+            config=self.cfg,
+            engine=self.engine,
+            on_log=self._on_engine_log,
+            on_config_changed=self.configChangedSignal.emit,
         )
 
         self._connect_internal_signals()
@@ -94,6 +113,9 @@ class QuorumDeskWindow(FluentWindow):
         self._load_all_pages()
 
         self.dashboardPage.update_state(self._state)
+
+        install_console_shutdown_handler(self.engine, on_log=self._on_engine_log)
+        self.tg_remote.start()
 
         self._start_background_checks()
         self._maybe_start_countdown()
@@ -114,17 +136,15 @@ class QuorumDeskWindow(FluentWindow):
         self.resize(1160, 740)
         self.setMinimumSize(940, 640)
 
-        icon_path = get_install_dir() / "assets" / "quorumdesk.ico"
+        icon_path = get_icon_path()
         if icon_path.exists():
             self.setWindowIcon(QIcon(str(icon_path)))
 
-        # Windows 11 gerçek DWM Mica backdrop
         try:
             self.setMicaEffectEnabled(True)
         except Exception:
             pass
 
-        # Ekranın ortasına yerleştir
         screen = QApplication.primaryScreen()
         if screen:
             geo = screen.availableGeometry()
@@ -141,21 +161,17 @@ class QuorumDeskWindow(FluentWindow):
         self.settingsPage = SettingsPage(self.t, self.i18n.available_languages(), self)
         self.aboutPage = AboutPage(self.t, self)
 
-        # Dashboard sinyalleri
         self.dashboardPage.startRequested.connect(self._handle_start)
         self.dashboardPage.stopRequested.connect(self._handle_stop)
         self.dashboardPage.copyLinkRequested.connect(self._copy_active_link)
 
-        # Hesap Bağlantıları sinyali
         self.accountsPage.openSetupRequested.connect(self._open_account_setup)
 
-        # Ayar kaydetme sinyalleri
         self.meetingPage.saveRequested.connect(self._save_all_settings)
         self.integrationsPage.saveRequested.connect(self._save_all_settings)
         self.whitelistPage.saveRequested.connect(self._save_all_settings)
         self.settingsPage.saveRequested.connect(self._save_all_settings)
 
-        # Entegrasyon & Sistem araç sinyalleri
         self.integrationsPage.testTelegramRequested.connect(self._test_telegram)
         self.integrationsPage.testPortalRequested.connect(self._test_portal)
         self.integrationsPage.pullWhitelistRequested.connect(self._pull_portal_whitelist)
@@ -171,14 +187,12 @@ class QuorumDeskWindow(FluentWindow):
         self.navigationInterface.setCollapsible(True)
         self.navigationInterface.setReturnButtonVisible(False)
 
-        # Üst menü öğeleri
         self.addSubInterface(self.dashboardPage, FIF.HOME, self.t("nav_dashboard"))
         self.addSubInterface(self.accountsPage, FIF.LINK, "Hesap Bağlantıları")
         self.addSubInterface(self.meetingPage, FIF.VIDEO, self.t("nav_meeting"))
         self.addSubInterface(self.integrationsPage, FIF.SHARE, self.t("nav_integrations"))
         self.addSubInterface(self.whitelistPage, FIF.PEOPLE, self.t("nav_whitelist"))
 
-        # Alt menü öğeleri (Windows 11 Ayarlar standardı)
         self.navigationInterface.addSeparator(NavigationItemPosition.BOTTOM)
         self.addSubInterface(
             self.settingsPage,
@@ -193,7 +207,6 @@ class QuorumDeskWindow(FluentWindow):
             NavigationItemPosition.BOTTOM,
         )
 
-        # Kullanıcının daraltılmış menü tercihini uygula
         if bool(self.cfg.get("sidebar_collapsed", False)):
             self.navigationInterface.collapse()
 
@@ -204,9 +217,34 @@ class QuorumDeskWindow(FluentWindow):
         self.whitelistPulledSignal.connect(self._apply_pulled_whitelist)
         self.updateFoundSignal.connect(self._show_update_nav_item)
         self.setupFinishedSignal.connect(self._on_setup_browser_closed)
+        self.configChangedSignal.connect(self._reload_remote_changed_pages)
 
     # ------------------------------------------------------------------
-    # Hesap Bağlantıları (Google Meet & WhatsApp Web İlk Kurulum)
+    # Windows Kapatma Sinyali Yakalama (WM_QUERYENDSESSION)
+    # ------------------------------------------------------------------
+    def nativeEvent(self, eventType, message):
+        if os.name == "nt" and eventType == b"windows_generic_MSG":
+            info = extract_win32_message_info(message)
+            if info is not None:
+                msg_id, wparam, lparam = info
+                if msg_id == WM_ENDSESSION:
+                    notify_windows_endsession(wparam, lparam)
+                elif msg_id == WM_QUERYENDSESSION and self.engine.is_running and not self._restarting:
+                    try:
+                        hwnd = int(self.winId())
+                    except Exception:
+                        hwnd = None
+                    if handle_windows_shutdown(
+                        hwnd,
+                        self.engine,
+                        on_log=self._on_engine_log,
+                        lparam=lparam,
+                    ):
+                        return True, 0
+        return super().nativeEvent(eventType, message)
+
+    # ------------------------------------------------------------------
+    # Hesap Bağlantıları
     # ------------------------------------------------------------------
     def _open_account_setup(self, urls: List[str], profile_name: str) -> None:
         if self.engine.is_running:
@@ -241,12 +279,26 @@ class QuorumDeskWindow(FluentWindow):
 
     def _on_setup_browser_closed(self) -> None:
         self._setup_browser_open = False
+        if self._restarting or self._closing:
+            return
         self.accountsPage.set_busy(False)
         self._show_infobar(
             "success",
             "Hesap Bağlantıları",
             "Kurulum tarayıcısı kapatıldı; oturumlar kaydedildi.",
         )
+
+    def _can_start_engine(self) -> Tuple[bool, str]:
+        if self._closing or self._restarting:
+            return False, "Uygulama kapanıyor veya yeniden başlatılıyor."
+        if self._setup_browser_open:
+            return False, "Otomasyonu başlatmadan önce Hesap Bağlantıları tarayıcısını kapatın."
+        return True, ""
+
+    def _reload_remote_changed_pages(self) -> None:
+        if self._restarting or self._closing:
+            return
+        self.whitelistPage.load_config(self.cfg.all())
 
     # ------------------------------------------------------------------
     # Ayarları Yükleme ve Kaydetme
@@ -271,13 +323,16 @@ class QuorumDeskWindow(FluentWindow):
         updates.update(self.whitelistPage.collect_config())
         updates.update(self.settingsPage.collect_config())
 
-        # Sol menü açık/kapalı durumunu da kaydet
         try:
             updates["sidebar_collapsed"] = not self.navigationInterface.isExpanded()
         except Exception:
             pass
 
         self.cfg.update(updates)
+        try:
+            self.engine.reload_whitelist()
+        except Exception:
+            pass
         set_windows_startup(bool(updates.get("run_on_windows_startup", False)))
 
         self._state["platform"] = self._current_provider_name()
@@ -301,14 +356,15 @@ class QuorumDeskWindow(FluentWindow):
             self._show_infobar("success", APP_NAME, self.t("msg_saved"))
 
     def _restart_window_for_language(self) -> None:
-        """Motor boşta iken dil değişikliğini pürüzsüz biçimde anında uygular."""
         self._restarting = True
         self._cancel_countdown()
+        self.tg_remote.stop(wait=True)
         new_window = QuorumDeskWindow(autostart_arg=False)
         new_window.switchTo(new_window.settingsPage)
         new_window.show()
         new_window._show_infobar("success", APP_NAME, new_window.t("msg_saved"))
         self.close()
+        self.deleteLater()
 
     # ------------------------------------------------------------------
     # Otomasyon Başlat / Durdur / Geri Sayım
@@ -338,6 +394,8 @@ class QuorumDeskWindow(FluentWindow):
         self.dashboardPage.set_countdown(0)
 
     def _handle_start(self) -> None:
+        if self._closing or self._restarting or self.engine.is_running:
+            return
         if self._setup_browser_open:
             self._show_infobar(
                 "warning",
@@ -348,9 +406,14 @@ class QuorumDeskWindow(FluentWindow):
 
         self._cancel_countdown()
         self._save_all_settings(show_notification=False)
+        started, err = self.engine.start()
+        if not started:
+            self.dashboardPage.set_running(self.engine.is_running)
+            if err:
+                self._show_infobar("warning", APP_NAME, err)
+            return
         self.dashboardPage.set_running(True)
         self.switchTo(self.dashboardPage)
-        self.engine.start()
 
     def _handle_stop(self) -> None:
         self._cancel_countdown()
@@ -361,7 +424,7 @@ class QuorumDeskWindow(FluentWindow):
             self.dashboardPage.update_state(self._state)
 
     # ------------------------------------------------------------------
-    # Motor & Arka Plan Geri Çağrıları (Thread-Safe)
+    # Motor & Arka Plan Geri Çağrıları
     # ------------------------------------------------------------------
     def _on_engine_log(self, msg: str) -> None:
         self.logSignal.emit(msg)
@@ -374,7 +437,14 @@ class QuorumDeskWindow(FluentWindow):
 
     def _apply_engine_state(self, patch: Dict[str, Any]) -> None:
         self._state.update(patch)
+        if "status" in patch:
+            is_active = patch["status"] != "status_idle"
+            if is_active:
+                self._cancel_countdown()
+            self.dashboardPage.set_running(is_active)
         self.dashboardPage.update_state(self._state)
+        if self._closing and patch.get("status") == "status_idle":
+            QTimer.singleShot(0, self._finish_close)
 
     # ------------------------------------------------------------------
     # Pano, Entegrasyon Testleri ve Senkronizasyon
@@ -418,6 +488,8 @@ class QuorumDeskWindow(FluentWindow):
         threading.Thread(target=_worker, daemon=True).start()
 
     def _apply_pulled_whitelist(self, names: List[str]) -> None:
+        if self._restarting or self._closing:
+            return
         self.whitelistPage.set_whitelist_names(names)
         msg = f"Portaldan {len(names)} katılımcı listeye aktarıldı."
         self._append_log(msg)
@@ -435,7 +507,7 @@ class QuorumDeskWindow(FluentWindow):
         threading.Thread(target=_worker, daemon=True).start()
 
     # ------------------------------------------------------------------
-    # Arka Plan Kontrolleri (Güncelleme & Otomatik Sağlayıcı Senkronu)
+    # Arka Plan Kontrolleri
     # ------------------------------------------------------------------
     def _start_background_checks(self) -> None:
         if self.cfg.get("auto_sync_providers"):
@@ -455,6 +527,8 @@ class QuorumDeskWindow(FluentWindow):
             threading.Thread(target=_check_update, daemon=True).start()
 
     def _show_update_nav_item(self, version: str, url: str) -> None:
+        if self._restarting or self._closing:
+            return
         self._update_version = version
         self._update_url = url
         label = self.t("msg_update_avail", version=version)
@@ -473,6 +547,8 @@ class QuorumDeskWindow(FluentWindow):
     # Native Windows 11 InfoBar Bildirimleri
     # ------------------------------------------------------------------
     def _show_infobar(self, kind: str, title: str, content: str) -> None:
+        if self._restarting or self._closing:
+            return
         creators = {
             "success": InfoBar.success,
             "info": InfoBar.info,
@@ -493,13 +569,31 @@ class QuorumDeskWindow(FluentWindow):
     # ------------------------------------------------------------------
     # Kapanış
     # ------------------------------------------------------------------
+    def _finish_close(self) -> None:
+        if self.engine.is_running and time.monotonic() < self._close_deadline:
+            QTimer.singleShot(400, self._finish_close)
+        else:
+            self.close()
+
     def closeEvent(self, event: QCloseEvent) -> None:
         self._cancel_countdown()
         if not self._restarting:
-            try:
-                self.cfg.set("sidebar_collapsed", not self.navigationInterface.isExpanded())
-            except Exception:
-                pass
-            if self.engine.is_running:
+            self.tg_remote.stop()
+            if not self._closing:
+                try:
+                    self.cfg.set("sidebar_collapsed", not self.navigationInterface.isExpanded())
+                except Exception:
+                    pass
+            if self.engine.is_running and not self._closing:
+                self._closing = True
+                self._close_deadline = time.monotonic() + 120.0
+                self._append_log("Pencere kapatılıyor: toplantı ve kayıt güvenle sonlandırılıyor...")
                 self.engine.stop()
+                QTimer.singleShot(400, self._finish_close)
+                event.ignore()
+                return
+            if self._closing and self.engine.is_running and time.monotonic() < self._close_deadline:
+                event.ignore()
+                return
+        self.tg_remote.stop(wait=False)
         super().closeEvent(event)

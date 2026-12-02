@@ -1,12 +1,18 @@
+import logging
 import os
+import re
 import shutil
 import sys
+import threading
+from logging.handlers import RotatingFileHandler
 from pathlib import Path
 from typing import List
 
 APP_NAME = "QuorumDesk"
-APP_VERSION = "2.0.0"
+APP_VERSION = "2.1.0"
 GITHUB_REPO = "sabanefebenzil/QuorumDesk"
+
+_LOG_LOCK = threading.Lock()
 
 _CACHE_SUBDIRS = (
     "Cache",
@@ -46,7 +52,6 @@ def _candidate_base_dirs() -> List[Path]:
 
 
 def get_base_dir() -> Path:
-    """Uygulama kaynaklarının (locales, assets, providers) bulunduğu ana dizini döndürür."""
     return _candidate_base_dirs()[0]
 
 
@@ -55,6 +60,10 @@ def get_bundle_dir() -> Path:
 
 
 def get_resource_dir() -> Path:
+    return get_base_dir()
+
+
+def get_install_dir() -> Path:
     return get_base_dir()
 
 
@@ -107,16 +116,24 @@ def get_bundled_providers_dir() -> Path:
 def get_data_dir() -> Path:
     """Kullanıcı verileri (ayarlar, tarayıcı profilleri, günlükler) klasörünü döndürür."""
     if os.name == "nt":
-        roaming = Path(os.environ.get("APPDATA", Path.home() / "AppData" / "Roaming")) / APP_NAME
-        local = Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local")) / APP_NAME
+        appdata_raw = os.environ.get("APPDATA", "").strip()
+        local_raw = os.environ.get("LOCALAPPDATA", "").strip()
+        roaming = (Path(appdata_raw) if appdata_raw else (Path.home() / "AppData" / "Roaming")) / APP_NAME
+        local = (Path(local_raw) if local_raw else (Path.home() / "AppData" / "Local")) / APP_NAME
+
+        def _has_entries(p: Path) -> bool:
+            try:
+                return p.is_dir() and any(p.iterdir())
+            except OSError:
+                return False
 
         if (roaming / "settings.json").exists():
             target = roaming
         elif (local / "settings.json").exists():
             target = local
-        elif roaming.exists() and any(roaming.iterdir()):
+        elif _has_entries(roaming):
             target = roaming
-        elif local.exists() and any(local.iterdir()):
+        elif _has_entries(local):
             target = local
         else:
             target = local
@@ -153,6 +170,39 @@ def get_log_path() -> Path:
     return get_log_file()
 
 
+def setup_logging(level: int = logging.INFO) -> Path:
+    """logs/quorumdesk.log dosyasını oluşturur ve tüm uygulama loglarını dosyaya + terminale bağlar."""
+    log_file = get_log_file()
+    app_logger = logging.getLogger(APP_NAME)
+    app_logger.setLevel(level)
+    app_logger.propagate = False
+
+    with _LOG_LOCK:
+        if not app_logger.handlers:
+            formatter = logging.Formatter(
+                "%(asctime)s [%(levelname)s] %(message)s",
+                datefmt="%Y-%m-%d %H:%M:%S",
+            )
+            if sys.stderr is not None:
+                stream_handler = logging.StreamHandler(sys.stderr)
+                stream_handler.setFormatter(formatter)
+                app_logger.addHandler(stream_handler)
+
+            try:
+                file_handler = RotatingFileHandler(
+                    log_file,
+                    maxBytes=2 * 1024 * 1024,
+                    backupCount=3,
+                    encoding="utf-8",
+                )
+                file_handler.setFormatter(formatter)
+                app_logger.addHandler(file_handler)
+            except Exception as exc:
+                app_logger.warning("Günlük dosyası açılamadı (%s): %s", log_file, exc)
+
+    return log_file
+
+
 def get_profiles_dir() -> Path:
     path = get_data_dir() / "profiles"
     path.mkdir(parents=True, exist_ok=True)
@@ -160,7 +210,8 @@ def get_profiles_dir() -> Path:
 
 
 def get_profile_dir(name: str = "main") -> Path:
-    safe_name = (name or "main").strip() or "main"
+    raw_name = Path((name or "main").strip() or "main").name
+    safe_name = re.sub(r'[<>:"/\\|?*]+', "_", raw_name).strip(". ") or "main"
     path = get_profiles_dir() / safe_name
     path.mkdir(parents=True, exist_ok=True)
     return path
@@ -174,6 +225,12 @@ def get_screenshots_dir() -> Path:
 
 def get_user_providers_dir() -> Path:
     path = get_data_dir() / "providers"
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def get_user_locales_dir() -> Path:
+    path = get_data_dir() / "locales"
     path.mkdir(parents=True, exist_ok=True)
     return path
 
@@ -197,8 +254,15 @@ def cleanup_browser_caches() -> int:
     """Oturum çerezlerine dokunmadan tarayıcı önbellek klasörlerini temizler."""
     profiles_root = get_profiles_dir()
     cleaned = 0
+    app_logger = logging.getLogger(APP_NAME)
 
-    for profile_dir in profiles_root.iterdir():
+    try:
+        profile_dirs = list(profiles_root.iterdir())
+    except OSError as exc:
+        app_logger.debug("Profil klasörleri listelenemedi (%s): %s", profiles_root, exc)
+        return 0
+
+    for profile_dir in profile_dirs:
         if not profile_dir.is_dir():
             continue
 
@@ -214,16 +278,7 @@ def cleanup_browser_caches() -> int:
                     try:
                         shutil.rmtree(target)
                         cleaned += 1
-                    except Exception:
-                        pass
+                    except Exception as exc:
+                        app_logger.debug("Önbellek temizlenemedi (%s): %s", target, exc)
 
     return cleaned
-    
-def get_install_dir() -> Path:
-    return get_base_dir()
-
-
-def get_user_locales_dir() -> Path:
-    path = get_data_dir() / "locales"
-    path.mkdir(parents=True, exist_ok=True)
-    return path

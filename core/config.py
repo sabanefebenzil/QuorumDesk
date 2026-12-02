@@ -1,11 +1,15 @@
 import copy
 import json
+import logging
+import math
 import os
 import shutil
 import threading
 from typing import Any, Dict, Tuple, Type
 
-from core.paths import GITHUB_REPO, get_default_recordings_dir, get_settings_path
+from core.paths import APP_NAME, GITHUB_REPO, get_default_recordings_dir, get_settings_path
+
+logger = logging.getLogger(APP_NAME)
 
 DEFAULT_CONFIG: Dict[str, Any] = {
     # Genel & Arayüz
@@ -56,8 +60,8 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "webrtc_prompt_grace_sec": 120,
     "max_session_hours": 4.0,
 
-    # WhatsApp Web
-    "whatsapp_enabled": True,
+    # WhatsApp Web (İsteğe bağlı)
+    "whatsapp_enabled": False,
     "whatsapp_group_name": "",
     "whatsapp_message_template": "Toplantı başladı, katılmak için tıklayın:\n{link}",
     "whatsapp_keep_open_for_commands": True,
@@ -67,6 +71,7 @@ DEFAULT_CONFIG: Dict[str, Any] = {
     "telegram_bot_token": "",
     "telegram_chat_id": "",
     "telegram_send_error_screenshots": True,
+    "telegram_full_control": True,
 
     # Sabit Link Portalı (Self-Hosted VPS)
     "portal_enabled": False,
@@ -84,10 +89,17 @@ _NUMERIC_BOUNDS: Dict[str, Tuple[Type, float, float]] = {
     "auto_start_countdown_sec": (int, 0, 3600),
     "auto_renew_limit_min": (int, 5, 1440),
     "auto_renew_lead_min": (int, 1, 60),
-    "empty_room_grace_sec": (int, 15, 3600),
+    "empty_room_grace_sec": (int, 10, 3600),
     "webrtc_idle_sec": (int, 30, 7200),
     "webrtc_prompt_grace_sec": (int, 15, 600),
     "max_session_hours": (float, 0.25, 24.0),
+}
+
+_ENUM_OPTIONS: Dict[str, Tuple[str, ...]] = {
+    "theme": ("dark", "light", "system"),
+    "meeting_layout_mode": ("auto", "tiled", "spotlight", "sidebar"),
+    "cloud_recording_trigger": ("immediate", "first_participant"),
+    "whitelist_unknown_action": ("wait", "deny", "notify_telegram"),
 }
 
 
@@ -105,8 +117,13 @@ def _sanitize_config(raw: Dict[str, Any]) -> Dict[str, Any]:
                 data[key] = default_val
             else:
                 try:
-                    num = typ(val)
-                    data[key] = typ(max(lo, min(hi, num)))
+                    num = float(val)
+                    if not math.isfinite(num):
+                        data[key] = default_val
+                    elif key == "max_session_hours" and num <= 0:
+                        data[key] = 0.0
+                    else:
+                        data[key] = typ(max(lo, min(hi, typ(num))))
                 except (TypeError, ValueError):
                     data[key] = default_val
         elif isinstance(default_val, bool):
@@ -119,6 +136,8 @@ def _sanitize_config(raw: Dict[str, Any]) -> Dict[str, Any]:
                 data[key] = list(default_val)
         elif isinstance(default_val, str):
             if not isinstance(val, str):
+                data[key] = default_val
+            elif key in _ENUM_OPTIONS and val not in _ENUM_OPTIONS[key]:
                 data[key] = default_val
 
     if data["auto_renew_lead_min"] >= data["auto_renew_limit_min"]:
@@ -147,11 +166,12 @@ class ConfigManager:
                         parsed = json.load(f)
                     if isinstance(parsed, dict):
                         loaded = parsed
-                except Exception:
+                except Exception as exc:
+                    logger.warning("Ayar dosyası okunamadı (%s), varsayılanlara dönülüyor: %s", self._path, exc)
                     try:
                         shutil.copy2(self._path, self._path.with_suffix(".json.corrupt"))
-                    except Exception:
-                        pass
+                    except Exception as copy_exc:
+                        logger.warning("Bozuk ayar dosyası yedeklenemedi: %s", copy_exc)
             self._data = _sanitize_config(loaded)
             return copy.deepcopy(self._data)
 
@@ -161,7 +181,7 @@ class ConfigManager:
             tmp_path = self._path.with_suffix(".tmp")
             try:
                 with tmp_path.open("w", encoding="utf-8") as f:
-                    json.dump(self._data, f, ensure_ascii=False, indent=2)
+                    json.dump(self._data, f, ensure_ascii=False, indent=2, allow_nan=False)
                     f.flush()
                     os.fsync(f.fileno())
                 tmp_path.replace(self._path)
@@ -179,8 +199,10 @@ class ConfigManager:
 
     def update(self, values: Dict[str, Any], autosave: bool = True) -> None:
         with self._lock:
-            merged = dict(self._data)
+            merged = copy.deepcopy(self._data)
             merged.update(values)
+            if "auto_tiled_layout" in values and "meeting_layout_mode" not in values:
+                merged["meeting_layout_mode"] = "tiled" if values["auto_tiled_layout"] else "auto"
             self._data = _sanitize_config(merged)
             if autosave:
                 self.save()

@@ -256,7 +256,8 @@ class MeetingPage(FluentScrollPage):
         self.muteMicCard.setChecked(bool(data.get("mute_mic_on_join", True)))
         self.muteCamCard.setChecked(bool(data.get("mute_cam_on_join", True)))
         self.fullscreenCard.setChecked(bool(data.get("fullscreen_mode", True)))
-        self.tiledCard.setChecked(bool(data.get("auto_tiled_layout", True)))
+        layout_mode = str(data.get("meeting_layout_mode") or "tiled").strip().lower()
+        self.tiledCard.setChecked(bool(data.get("auto_tiled_layout", True)) and layout_mode != "auto")
         self.infobarCard.setChecked(bool(data.get("dismiss_chrome_infobar", True)))
 
         self.cloudEnabledCard.setChecked(bool(data.get("cloud_recording_enabled", False)))
@@ -267,23 +268,31 @@ class MeetingPage(FluentScrollPage):
         self.stopCloudCard.setChecked(bool(data.get("stop_cloud_recording_before_end", True)))
 
         self.recorderEnabledCard.setChecked(bool(data.get("recorder_bot_enabled", False)))
-        self.recorderNameCard.setText(str(data.get("recorder_bot_name", "QuorumDesk Recorder")))
-        self.recorderDirCard.setText(str(data.get("recorder_output_dir", "")))
+        self.recorderNameCard.setText(str(data.get("recorder_bot_name") or "QuorumDesk Recorder"))
+        self.recorderDirCard.setText(str(data.get("recorder_output_dir") or ""))
         self.recorderDisclaimerCard.setChecked(bool(data.get("recorder_send_disclaimer", True)))
 
         self.renewEnabledCard.setChecked(bool(data.get("auto_renew_enabled", False)))
-        self.renewLimitCard.setValue(int(data.get("auto_renew_limit_min", 60)))
-        self.renewLeadCard.setValue(int(data.get("auto_renew_lead_min", 2)))
+        self.renewLimitCard.setValue(int(data.get("auto_renew_limit_min") or 60))
+        self.renewLeadCard.setValue(int(data.get("auto_renew_lead_min") or 2))
 
         self.shutdownPcCard.setChecked(bool(data.get("shutdown_pc_on_end", True)))
-        self.shutdownKwCard.setText(str(data.get("shutdown_keyword", "!kapat")))
+        self.shutdownKwCard.setText(str(data.get("shutdown_keyword") or "!kapat"))
         self.monitorCountCard.setChecked(bool(data.get("monitor_participant_count", True)))
-        self.emptyGraceCard.setValue(int(data.get("empty_room_grace_sec", 120)))
+        self.emptyGraceCard.setValue(int(data.get("empty_room_grace_sec") or 120))
         self.monitorWebrtcCard.setChecked(bool(data.get("monitor_webrtc", True)))
-        self.webrtcIdleCard.setValue(int(data.get("webrtc_idle_sec", 600)))
-        self.maxHoursCard.setValue(float(data.get("max_session_hours", 4.0)))
+        self.webrtcIdleCard.setValue(int(data.get("webrtc_idle_sec") or 600))
+        max_hours = data.get("max_session_hours", 4.0)
+        self.maxHoursCard.setValue(float(4.0 if max_hours is None else max_hours))
 
     def collect_config(self) -> Dict[str, Any]:
+        renew_limit = int(self.renewLimitCard.value())
+        renew_lead = int(self.renewLeadCard.value())
+        if renew_lead >= renew_limit:
+            renew_lead = max(1, renew_limit - 1)
+            self.renewLeadCard.setValue(renew_lead)
+
+        tiled_enabled = self.tiledCard.isChecked()
         return {
             "provider_id": self._provider_map.get(
                 self.providerCard.currentText(), "google_meet"
@@ -291,7 +300,8 @@ class MeetingPage(FluentScrollPage):
             "mute_mic_on_join": self.muteMicCard.isChecked(),
             "mute_cam_on_join": self.muteCamCard.isChecked(),
             "fullscreen_mode": self.fullscreenCard.isChecked(),
-            "auto_tiled_layout": self.tiledCard.isChecked(),
+            "auto_tiled_layout": tiled_enabled,
+            "meeting_layout_mode": "tiled" if tiled_enabled else "auto",
             "dismiss_chrome_infobar": self.infobarCard.isChecked(),
             "cloud_recording_enabled": self.cloudEnabledCard.isChecked(),
             "cloud_recording_trigger": self._cloud_trigger_map.get(
@@ -304,8 +314,8 @@ class MeetingPage(FluentScrollPage):
             "recorder_send_disclaimer": self.recorderDisclaimerCard.isChecked(),
             "recorder_legal_accepted": self._legal_accepted,
             "auto_renew_enabled": self.renewEnabledCard.isChecked(),
-            "auto_renew_limit_min": int(self.renewLimitCard.value()),
-            "auto_renew_lead_min": int(self.renewLeadCard.value()),
+            "auto_renew_limit_min": renew_limit,
+            "auto_renew_lead_min": renew_lead,
             "shutdown_pc_on_end": self.shutdownPcCard.isChecked(),
             "shutdown_keyword": self.shutdownKwCard.text().strip() or "!kapat",
             "monitor_participant_count": self.monitorCountCard.isChecked(),

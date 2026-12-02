@@ -25,7 +25,7 @@ class AccountsPage(FluentScrollPage):
         super().__init__(
             object_name="accountsPage",
             title="Hesap Bağlantıları",
-            subtitle="İlk otomasyondan önce Google ve WhatsApp Web oturumlarınızı tek seferlik buradan açın.",
+            subtitle="İlk otomasyondan önce Google hesabınızı bağlayın; WhatsApp Web kurulumu isteğe bağlıdır.",
             parent=parent,
         )
         self.t = translator
@@ -46,7 +46,8 @@ class AccountsPage(FluentScrollPage):
         text_col.setSpacing(2)
         t_lbl = StrongBodyLabel("Oturumlar kalıcı profile kaydedilir", info_card)
         b_lbl = BodyLabel(
-            "Açılan Chrome penceresinde Google hesabınıza giriş yapın ve WhatsApp Web QR kodunu okutun. "
+            "Açılan Chrome penceresinde Google hesabınıza giriş yapın. İsteğe bağlı olarak WhatsApp Web "
+            "QR kodunu da okutabilirsiniz (linklere Telegram üzerinden zaten erişilebilir). "
             "İşiniz bitince tarayıcıyı kapatmanız yeterlidir; otomasyon bu oturumları otomatik kullanır.",
             info_card,
         )
@@ -64,10 +65,9 @@ class AccountsPage(FluentScrollPage):
 
         both_card = ActionButtonCard(
             FIF.LINK,
-            "Google Meet + WhatsApp Web (Önerilen)",
+            "Google Meet + WhatsApp Web",
             button_text="İkisini Birlikte Aç",
-            content="Tek pencerede iki sekme açar; hem Google hem WhatsApp girişini tek seferde tamamlayın.",
-            primary=True,
+            content="Tek pencerede iki sekme açar; hem Google hem isteğe bağlı WhatsApp girişini tamamlayın.",
             on_click=lambda: self.openSetupRequested.emit(
                 ["https://meet.google.com", "https://web.whatsapp.com"], "main"
             ),
@@ -75,9 +75,10 @@ class AccountsPage(FluentScrollPage):
         )
         google_card = ActionButtonCard(
             FIF.GLOBE,
-            "Google Hesabı (Meet)",
+            "Google Hesabı (Meet) — Önerilen",
             button_text="Google Girişi Aç",
-            content="Toplantıyı başlatacak ana Google hesabına oturum açın.",
+            content="Toplantıyı başlatacak ana Google hesabına oturum açın (WhatsApp olmadan da çalışır).",
+            primary=True,
             on_click=lambda: self.openSetupRequested.emit(
                 ["https://accounts.google.com"], "main"
             ),
@@ -85,9 +86,9 @@ class AccountsPage(FluentScrollPage):
         )
         wa_card = ActionButtonCard(
             FIF.CHAT,
-            "WhatsApp Web",
+            "WhatsApp Web (İsteğe Bağlı)",
             button_text="WhatsApp Web Aç",
-            content="Toplantı bağlantısını gönderecek WhatsApp hesabını QR kod ile eşleştirin.",
+            content="İsteğe bağlı: Linki WhatsApp grubuna da göndermek isterseniz QR kod ile eşleştirin.",
             on_click=lambda: self.openSetupRequested.emit(
                 ["https://web.whatsapp.com"], "main"
             ),

@@ -90,8 +90,8 @@
   "lbl_webrtc_idle": "WebRTC idle timeout (sec)",
   "lbl_max_hours": "Safety fuse: Maximum session duration (hours, 0 = off)",
 
-  "section_whatsapp": "WhatsApp Web",
-  "lbl_wa_enabled": "Send link to WhatsApp Web group",
+  "section_whatsapp": "WhatsApp Web (Optional)",
+  "lbl_wa_enabled": "Send link to WhatsApp Web group (Optional)",
   "lbl_wa_group": "WhatsApp Group Name",
   "lbl_wa_template": "Message Template ({link} is replaced automatically)",
   "lbl_wa_keep_open": "Keep WhatsApp tab open in background for commands",

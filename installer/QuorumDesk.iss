@@ -1,5 +1,5 @@
 #define MyAppName "QuorumDesk"
-#define MyAppVersion "2.0.0"
+#define MyAppVersion "2.1.0"
 #define MyAppPublisher "Şaban Efe Benzil"
 #define MyAppURL "https://github.com/sabanefebenzil/QuorumDesk"
 #define MyAppExeName "QuorumDesk.exe"

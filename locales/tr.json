@@ -90,8 +90,8 @@
   "lbl_webrtc_idle": "WebRTC sessizlik sınırı (sn)",
   "lbl_max_hours": "Emniyet sigortası: Maksimum oturum süresi (saat, 0 = kapalı)",
 
-  "section_whatsapp": "WhatsApp Web",
-  "lbl_wa_enabled": "Linki WhatsApp Web grubuna gönder",
+  "section_whatsapp": "WhatsApp Web (İsteğe Bağlı)",
+  "lbl_wa_enabled": "Linki WhatsApp Web grubuna gönder (İsteğe bağlı)",
   "lbl_wa_group": "WhatsApp Grup Adı",
   "lbl_wa_template": "Mesaj Şablonu ({link} otomatik eklenir)",
   "lbl_wa_keep_open": "Kapatma komutu için WhatsApp sekmesini arka planda izle",

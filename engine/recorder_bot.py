@@ -4,6 +4,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import time
 from datetime import datetime
 from pathlib import Path
@@ -14,6 +15,12 @@ from core.paths import APP_NAME, get_data_dir, get_profile_dir
 logger = logging.getLogger(APP_NAME)
 
 RECORDER_TAB_TITLE = "QuorumDesk_Recorder_Tab"
+_TR_I_TABLE = str.maketrans({"İ": "i", "I": "i", "ı": "i"})
+
+
+def _tr_fold(text: str) -> str:
+    s = (text or "").translate(_TR_I_TABLE)
+    return " ".join(s.lower().replace("\u0307", "").split())
 
 _RECORDER_INIT_JS = """
 Object.defineProperty(navigator, 'webdriver', { get: () => undefined });
@@ -165,7 +172,11 @@ class LocalRecorderBot:
 
     @property
     def is_separate_participant(self) -> bool:
-        return self._is_recording and not self._using_host_page
+        return self._is_recording and not self._using_host_page and not self._drop_reported
+
+    @property
+    def has_dropped(self) -> bool:
+        return self._drop_reported
 
     def _log(self, msg: str) -> None:
         full = f"[Recorder Bot] {msg}"
@@ -230,7 +241,24 @@ class LocalRecorderBot:
             self._file_handle.write(raw)
             self._bytes_written += len(raw)
         except Exception as exc:
-            logger.debug("Recorder chunk yazma hatası: %s", exc)
+            logger.warning("Recorder chunk yazma hatası: %s", exc)
+
+    def _cleanup_failed_raw_file(self) -> None:
+        global _ACTIVE_CHUNK_WRITER
+        _ACTIVE_CHUNK_WRITER = None
+        if self._file_handle is not None:
+            try:
+                self._file_handle.flush()
+                self._file_handle.close()
+            except Exception:
+                pass
+            self._file_handle = None
+        if self._raw_path and self._raw_path.exists():
+            try:
+                if self._raw_path.stat().st_size < 1024:
+                    self._raw_path.unlink(missing_ok=True)
+            except Exception:
+                pass
 
     def _close_recorder_context(self) -> None:
         if self._context is not None:
@@ -250,27 +278,21 @@ class LocalRecorderBot:
         if page is None or page.is_closed():
             return False
 
-        clicked_any = False
+        mic_clicked = False
+        cam_clicked = False
         try:
-            clicked = page.evaluate(
+            res = page.evaluate(
                 """() => {
-                    let count = 0;
+                    let mic = 0;
+                    let cam = 0;
+                    const lc = (s) => (s || '').toLowerCase().replace(/i\\u0307/g, 'i');
                     const buttons = Array.from(
                         document.querySelectorAll("button[data-is-muted='false'], [role='button'][data-is-muted='false']")
                     );
                     for (const btn of buttons) {
                         const rect = btn.getBoundingClientRect();
                         if (rect.width === 0 || rect.height === 0) continue;
-                        const label = (btn.getAttribute('aria-label') || '').toLowerCase();
-                        const isMicOrCam =
-                            label.includes('mikrofon') ||
-                            label.includes('microphone') ||
-                            label.includes('kamera') ||
-                            label.includes('camera') ||
-                            label.includes('ctrl + d') ||
-                            label.includes('ctrl + e') ||
-                            label.includes('ctrl+d') ||
-                            label.includes('ctrl+e');
+                        const label = lc(btn.getAttribute('aria-label') || '');
                         const isMenu =
                             label.includes('ayar') ||
                             label.includes('setting') ||
@@ -278,26 +300,43 @@ class LocalRecorderBot:
                             label.includes('option') ||
                             label.includes('efekt') ||
                             label.includes('effect');
-                        if (isMicOrCam && !isMenu) {
+                        if (isMenu) continue;
+
+                        const isMic =
+                            label.includes('mikrofon') ||
+                            label.includes('microphone') ||
+                            label.includes('ctrl + d') ||
+                            label.includes('ctrl+d');
+                        const isCam =
+                            label.includes('kamera') ||
+                            label.includes('camera') ||
+                            label.includes('ctrl + e') ||
+                            label.includes('ctrl+e');
+                        if (isMic) {
                             btn.click();
-                            count++;
+                            mic++;
+                        } else if (isCam) {
+                            btn.click();
+                            cam++;
                         }
                     }
-                    return count;
+                    return { mic, cam };
                 }"""
             )
-            if clicked:
-                clicked_any = True
+            if isinstance(res, dict):
+                mic_clicked = bool(res.get("mic"))
+                cam_clicked = bool(res.get("cam"))
+            if mic_clicked or cam_clicked:
                 self._safe_wait(page, 300)
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("Mikrofon/kamera JS kapatma hatası: %s", exc)
 
-        if self._try_click_any(page, self._selectors("mic_button"), timeout=250):
-            clicked_any = True
-        if self._try_click_any(page, self._selectors("cam_button"), timeout=250):
-            clicked_any = True
+        if not mic_clicked and self._try_click_any(page, self._selectors("mic_button"), timeout=250):
+            mic_clicked = True
+        if not cam_clicked and self._try_click_any(page, self._selectors("cam_button"), timeout=250):
+            cam_clicked = True
 
-        return clicked_any
+        return mic_clicked or cam_clicked
 
     def check_health(self) -> None:
         """Bot arka planda çalışırken odadan düşerse tam sebebini günlüğe yazar."""
@@ -309,15 +348,15 @@ class LocalRecorderBot:
             return
         try:
             body = (self._page.inner_text("body", timeout=500) or "").strip()
-            low = body.lower()
+            low = _tr_fold(body)
             drop_markers = (
-                "toplantıdan ayrıldınız",
-                "çağrıdan ayrıldınız",
-                "görüşmeden ayrıldınız",
-                "görüşmeden çıkarıldınız",
-                "toplantıdan çıkarıldınız",
-                "bağlantı koptu",
-                "yeniden katıl",
+                "toplantidan ayrildiniz",
+                "çağridan ayrildiniz",
+                "görüşmeden ayrildiniz",
+                "görüşmeden çikarildiniz",
+                "toplantidan çikarildiniz",
+                "bağlanti koptu",
+                "yeniden katil",
                 "ana ekrana dön",
                 "you left the meeting",
                 "you were removed",
@@ -328,8 +367,12 @@ class LocalRecorderBot:
                 self._drop_reported = True
                 snippet = " | ".join(line.strip() for line in body.splitlines() if line.strip())[:160]
                 self._log(f"Uyarı: Kayıt kullanıcısı odadan ayrıldı -> {snippet}")
-        except Exception:
-            pass
+        except Exception as exc:
+            if "crash" in str(exc).lower() or "closed" in str(exc).lower():
+                self._drop_reported = True
+                self._log(f"Uyarı: Kayıt sekmesi erişilemez duruma düştü ({exc}).")
+            else:
+                logger.debug("Recorder sağlık kontrolü hatası: %s", exc)
 
     # ------------------------------------------------------------------
     # Başlatma Akışı
@@ -344,6 +387,21 @@ class LocalRecorderBot:
             self._drop_reported = False
 
             channel = _find_browser_channel()
+            if not channel and getattr(sys, "frozen", False):
+                self._log("İkinci profil için Chrome/Edge bulunamadı; ana sekmeden kayda geçiliyor...")
+                if host_page is not None and not host_page.is_closed():
+                    self._using_host_page = True
+                    self._page = host_page
+                    try:
+                        host_page.bring_to_front()
+                    except Exception:
+                        pass
+                    if self._send_disclaimer:
+                        self._send_disclaimer_message(host_page)
+                    self._start_tab_media_recorder(host_page, lock_title=False)
+                    return self._is_recording
+                return False
+
             launch_args = [
                 "--no-first-run",
                 "--no-default-browser-check",
@@ -382,7 +440,12 @@ class LocalRecorderBot:
             self._page = (
                 self._context.pages[0] if self._context.pages else self._context.new_page()
             )
-            self._page.on("crash", lambda *_: self._log("Uyarı: Kayıt sekmesi çöktü (tab crash)."))
+            def _on_tab_crash(*_):
+                self._drop_reported = True
+                self._log("Uyarı: Kayıt sekmesi çöktü (tab crash).")
+
+            self._page.on("crash", _on_tab_crash)
+            self._page.on("close", lambda *_: setattr(self, "_drop_reported", True))
             self._page.goto(meeting_url, wait_until="domcontentloaded", timeout=45000)
 
             self._join_as_guest_or_member(self._page)
@@ -461,13 +524,13 @@ class LocalRecorderBot:
         if page is None or page.is_closed():
             return False
         try:
-            body = (page.inner_text("body", timeout=400) or "").lower()
+            body = _tr_fold(page.inner_text("body", timeout=400) or "")
             markers = (
-                "bu video görüşmesine katılamazsınız",
+                "bu video görüşmesine katilamazsiniz",
                 "you can't join this video call",
                 "ana ekrana dönülüyor",
                 "returning to home screen",
-                "katılma isteğiniz reddedildi",
+                "katilma isteğiniz reddedildi",
                 "your request to join was denied",
             )
             return any(m in body for m in markers)
@@ -530,16 +593,54 @@ class LocalRecorderBot:
 
         self._log("Ön-katılım adımı zaman aşımına uğradı.")
 
+    def _admit_named_on_host_page(self, host_page, target_name: str) -> bool:
+        """Mümkünse yalnızca kayıt botunun adını taşıyan bekleme satırını onaylar."""
+        if host_page is None or host_page.is_closed() or not target_name:
+            return False
+        try:
+            pos = host_page.evaluate(
+                """(botName) => {
+                    const lc = (s) => (s || '').toLowerCase().replace(/i\\u0307/g, 'i').trim();
+                    const want = lc(botName);
+                    if (!want) return null;
+                    const admitExact = new Set(['kabul et', 'izin ver', 'admit']);
+                    const isVisible = (el) => {
+                        if (!el) return false;
+                        const st = window.getComputedStyle(el);
+                        if (st.display === 'none' || st.visibility === 'hidden' || el.disabled) return false;
+                        const r = el.getBoundingClientRect();
+                        return r.width >= 16 && r.height >= 14;
+                    };
+                    for (const btn of document.querySelectorAll("button, [role='button']")) {
+                        if (!isVisible(btn)) continue;
+                        const txt = lc(btn.innerText || btn.textContent || '');
+                        if (!admitExact.has(txt)) continue;
+                        let row = btn.parentElement;
+                        for (let depth = 0; depth < 6 && row && row !== document.body; depth++) {
+                            if (lc(row.innerText || '').includes(want)) {
+                                const r = btn.getBoundingClientRect();
+                                return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+                            }
+                            row = row.parentElement;
+                        }
+                    }
+                    return null;
+                }""",
+                target_name,
+            )
+            if isinstance(pos, dict) and "x" in pos and "y" in pos:
+                host_page.mouse.click(float(pos["x"]), float(pos["y"]))
+                return True
+        except Exception:
+            pass
+        return False
+
     def _admit_on_host_page(self, host_page) -> bool:
         if host_page is None or host_page.is_closed():
             return False
         try:
-            if self._click_by_text_regex(
-                host_page,
-                r"^Tümünü kabul et$|^Kabul et$|^İzin ver$|^Admit all$|^Admit$",
-                timeout=350,
-            ):
-                self._log("Ana pencerede bekleyen katılım isteği kabul edildi.")
+            if self._admit_named_on_host_page(host_page, self._bot_name):
+                self._log(f"Ana pencerede Recorder Bot ({self._bot_name}) kabul edildi.")
                 return True
 
             if self._click_by_text_regex(
@@ -548,11 +649,12 @@ class LocalRecorderBot:
                 timeout=350,
             ):
                 self._safe_wait(host_page, 700)
-                if self._click_by_text_regex(
+                admitted = self._admit_named_on_host_page(host_page, self._bot_name) or self._click_by_text_regex(
                     host_page,
-                    r"Tümünü kabul et|Kabul et|İzin ver|Admit all|Admit",
+                    r"^Kabul et$|^İzin ver$|^Admit$",
                     timeout=800,
-                ):
+                )
+                if admitted:
                     self._log("Recorder Bot bekleme listesinden kabul edildi.")
                     self._safe_wait(host_page, 400)
                     self._try_click_any(
@@ -561,8 +663,8 @@ class LocalRecorderBot:
                         timeout=600,
                     )
                     return True
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("Ana pencerede bot kabul hatası: %s", exc)
         return False
 
     def _wait_for_admission(self, rec_page, host_page=None, timeout_sec: int = 25) -> str:
@@ -584,22 +686,36 @@ class LocalRecorderBot:
         if page is None or page.is_closed():
             return
         try:
-            if self._try_click_any(page, self._selectors("chat_panel_button"), timeout=1500):
-                self._safe_wait(page, 600)
+            def _find_visible_input():
                 for sel in self._selectors("chat_input"):
-                    loc = page.locator(sel).first
-                    if loc.is_visible(timeout=1200):
-                        loc.fill(self._disclaimer_text)
-                        loc.press("Enter")
-                        self._safe_wait(page, 300)
-                        break
+                    try:
+                        loc = page.locator(sel).first
+                        if loc.is_visible(timeout=400):
+                            return loc
+                    except Exception:
+                        continue
+                return None
+
+            opened_here = False
+            chat_loc = _find_visible_input()
+            if chat_loc is None and self._try_click_any(page, self._selectors("chat_panel_button"), timeout=1500):
+                opened_here = True
+                self._safe_wait(page, 600)
+                chat_loc = _find_visible_input()
+
+            if chat_loc is not None:
+                chat_loc.fill(self._disclaimer_text)
+                chat_loc.press("Enter")
+                self._safe_wait(page, 300)
+
+            if opened_here:
                 self._try_click_any(
                     page,
                     ["aside button[aria-label*='Kapat' i]", "aside button[aria-label*='Close' i]"],
                     timeout=1000,
                 )
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("Kayıt bilgilendirme mesajı gönderilemedi: %s", exc)
 
     def _start_tab_media_recorder(self, page, lock_title: bool = True) -> None:
         global _ACTIVE_CHUNK_WRITER
@@ -614,8 +730,11 @@ class LocalRecorderBot:
 
         try:
             page.expose_function("__qd_write_chunk", _dispatch_chunk)
-        except Exception:
-            pass
+        except Exception as exc:
+            if "already" not in str(exc).lower():
+                self._log(f"Kayıt köprüsü (__qd_write_chunk) kurulamadı: {exc}")
+                self._cleanup_failed_raw_file()
+                return
 
         title_js = (
             f"""
@@ -705,7 +824,11 @@ class LocalRecorderBot:
                             try {{
                                 if (window.__qd_recorder && window.__qd_recorder.state !== 'inactive') {{
                                     await new Promise((resolve) => {{
-                                        window.__qd_recorder.onstop = () => resolve();
+                                        const timer = setTimeout(resolve, 4000);
+                                        window.__qd_recorder.onstop = () => {{
+                                            clearTimeout(timer);
+                                            resolve();
+                                        }};
                                         window.__qd_recorder.stop();
                                     }});
                                 }}
@@ -760,6 +883,7 @@ class LocalRecorderBot:
                     )
                 except Exception:
                     pass
+            self._cleanup_failed_raw_file()
             self._log(f"Sekme kaydı başlatılamadı: {err}")
 
     # ------------------------------------------------------------------
@@ -797,6 +921,7 @@ class LocalRecorderBot:
             self._page = None
 
         if not was_recording or not self._raw_path or not self._raw_path.exists():
+            self._cleanup_failed_raw_file()
             return None
 
         if self._raw_path.stat().st_size < 1024:
@@ -814,7 +939,7 @@ class LocalRecorderBot:
         if not ffmpeg:
             fallback = target_mp4.with_suffix(".webm")
             try:
-                raw_webm.rename(fallback)
+                raw_webm.replace(fallback)
             except Exception:
                 fallback = raw_webm
             self._log(

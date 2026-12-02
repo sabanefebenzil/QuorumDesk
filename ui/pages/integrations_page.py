@@ -36,6 +36,7 @@ class IntegrationsPage(FluentScrollPage):
         g_wa = SettingCardGroup(self.t("section_whatsapp"), self.view)
 
         self.waEnabledCard = SwitchCard(FIF.CHAT, self.t("lbl_wa_enabled"), parent=g_wa)
+        self.waEnabledCard.checkedChanged.connect(self._sync_wa_fields_enabled)
         self.waGroupCard = LineEditCard(
             FIF.PEOPLE,
             self.t("lbl_wa_group"),
@@ -190,14 +191,21 @@ class IntegrationsPage(FluentScrollPage):
             self.portalTokenCard.text().strip(),
         )
 
+    def _sync_wa_fields_enabled(self, enabled: bool) -> None:
+        self.waGroupCard.setEnabled(enabled)
+        self.waTemplateCard.setEnabled(enabled)
+        self.waKeepOpenCard.setEnabled(enabled)
+
     # ------------------------------------------------------------------
     # ConfigManager Veri Bağlama
     # ------------------------------------------------------------------
     def load_config(self, data: Dict[str, Any]) -> None:
-        self.waEnabledCard.setChecked(bool(data.get("whatsapp_enabled", True)))
+        wa_enabled = bool(data.get("whatsapp_enabled", False))
+        self.waEnabledCard.setChecked(wa_enabled)
         self.waGroupCard.setText(str(data.get("whatsapp_group_name", "")))
         self.waTemplateCard.setText(str(data.get("whatsapp_message_template", "")))
         self.waKeepOpenCard.setChecked(bool(data.get("whatsapp_keep_open_for_commands", True)))
+        self._sync_wa_fields_enabled(wa_enabled)
 
         self.tgEnabledCard.setChecked(bool(data.get("telegram_enabled", False)))
         self.tgTokenCard.setText(str(data.get("telegram_bot_token", "")))

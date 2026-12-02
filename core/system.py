@@ -16,10 +16,15 @@ from core.paths import APP_NAME, APP_VERSION, GITHUB_REPO
 logger = logging.getLogger(APP_NAME)
 
 # Windows Sabitleri
+_ERROR_ACCESS_DENIED = 5
 _ERROR_ALREADY_EXISTS = 183
 _ES_CONTINUOUS = 0x80000000
 _ES_SYSTEM_REQUIRED = 0x00000001
 _ES_DISPLAY_REQUIRED = 0x00000002
+
+
+def _get_kernel32():
+    return ctypes.WinDLL("kernel32", use_last_error=True)
 
 
 class SingleInstanceLock:
@@ -32,17 +37,35 @@ class SingleInstanceLock:
     def acquire(self) -> bool:
         if os.name != "nt":
             return True
-        kernel32 = ctypes.windll.kernel32
-        self._handle = kernel32.CreateMutexW(None, False, self._mutex_name)
-        last_error = kernel32.GetLastError()
-        if not self._handle or last_error == _ERROR_ALREADY_EXISTS:
-            self.release()
-            return False
-        return True
+        if self._handle:
+            return True
+
+        kernel32 = _get_kernel32()
+        names_to_try = [self._mutex_name]
+        if self._mutex_name.startswith("Global\\"):
+            names_to_try.append("Local\\" + self._mutex_name[len("Global\\"):])
+
+        for candidate_name in names_to_try:
+            ctypes.set_last_error(0)
+            handle = kernel32.CreateMutexW(None, False, candidate_name)
+            last_error = ctypes.get_last_error()
+            if not handle:
+                if last_error == _ERROR_ACCESS_DENIED:
+                    continue
+                return False
+            if last_error == _ERROR_ALREADY_EXISTS:
+                kernel32.CloseHandle(handle)
+                return False
+            self._handle = handle
+            return True
+        return False
 
     def release(self) -> None:
         if os.name == "nt" and self._handle:
-            ctypes.windll.kernel32.CloseHandle(self._handle)
+            try:
+                _get_kernel32().CloseHandle(self._handle)
+            except Exception:
+                pass
             self._handle = None
 
 
@@ -84,8 +107,15 @@ def wait_for_internet(
         if is_internet_available():
             return True
         if on_tick:
-            on_tick()
-        time.sleep(3)
+            try:
+                on_tick()
+            except Exception:
+                pass
+        if stop_event is not None:
+            if stop_event.wait(3.0):
+                return False
+        else:
+            time.sleep(3.0)
     return False
 
 
@@ -102,8 +132,11 @@ def set_windows_startup(enabled: bool) -> bool:
                 if getattr(sys, "frozen", False):
                     cmd = f'"{sys.executable}" --autostart'
                 else:
+                    exe = Path(sys.executable)
+                    pythonw = exe.with_name("pythonw.exe")
+                    runner = str(pythonw if pythonw.exists() else exe)
                     script = Path(__file__).resolve().parent.parent / "main.pyw"
-                    cmd = f'"{sys.executable}" "{script}" --autostart'
+                    cmd = f'"{runner}" "{script}" --autostart'
                 winreg.SetValueEx(key, APP_NAME, 0, winreg.REG_SZ, cmd)
             else:
                 try:
@@ -119,21 +152,28 @@ def set_windows_startup(enabled: bool) -> bool:
 def shutdown_pc(delay_sec: int = 10) -> None:
     """Bilgisayarı güvenli biçimde kapatır."""
     if os.name == "nt":
-        subprocess.run(
-            ["shutdown", "/s", "/t", str(delay_sec), "/f"],
-            check=False,
-            creationflags=subprocess.CREATE_NO_WINDOW,
-        )
+        safe_delay = max(0, int(delay_sec))
+        try:
+            subprocess.run(
+                ["shutdown", "/s", "/t", str(safe_delay), "/f"],
+                check=False,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+        except Exception as exc:
+            logger.error("Bilgisayar kapatma komutu çalıştırılamadı: %s", exc)
 
 
 def open_folder(path: Path) -> None:
-    path.mkdir(parents=True, exist_ok=True)
-    if os.name == "nt":
-        os.startfile(str(path))  # type: ignore[attr-defined]
+    try:
+        path.mkdir(parents=True, exist_ok=True)
+        if os.name == "nt":
+            os.startfile(str(path))  # type: ignore[attr-defined]
+    except Exception as exc:
+        logger.warning("Klasör açılamadı (%s): %s", path, exc)
 
 
 def _parse_version(v: str) -> Tuple[int, ...]:
-    cleaned = v.strip().lstrip("vV")
+    cleaned = v.strip().lstrip("vV").split("-", 1)[0].split("+", 1)[0]
     parts = []
     for p in cleaned.split("."):
         try:
@@ -160,6 +200,6 @@ def check_github_update(
         html_url = data.get("html_url", f"https://github.com/{repo}/releases/latest")
         if latest_tag and _parse_version(latest_tag) > _parse_version(current_version):
             return latest_tag, html_url
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.debug("GitHub sürüm kontrolü hatası: %s", exc)
     return None
